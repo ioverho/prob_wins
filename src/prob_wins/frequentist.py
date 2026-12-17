@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import dataclasses
 
-import jaxtyping as jtyping
 import numpy as np
 import scipy
 import scipy.stats
@@ -14,10 +13,8 @@ from prob_wins.utils.confidence_intervals import (
 )
 from prob_wins.utils.outcome_counter import (
     ComparisonOutcomes,
-    results_to_comparison_outcomes,
 )
 from prob_wins.utils.score_intervals import get_score_interval_func
-from prob_wins.utils.validation import validate_results
 
 
 @dataclasses.dataclass(frozen=True)
@@ -69,8 +66,10 @@ class FrequentistComparisonResult:
 
 
 def compare_paired_win_rates_frequentist(
-    results: jtyping.Float[np.ndarray, "num_results"],  # noqa: F821
-    baseline_results: jtyping.Float[np.ndarray, "num_results"],  # noqa: F821
+    wins: float,
+    ties: float,
+    losses: float,
+    *,
     confidence_level: float = 0.95,
     score_interval_method: str = "ac",
 ) -> FrequentistComparisonResult:
@@ -85,9 +84,14 @@ def compare_paired_win_rates_frequentist(
     probabilities. Statistical significance is assessed via the sign test.
 
     Args:
-        results (jtyping.Float[np.ndarray, "num_results"]): Scores for the system being evaluated.
-        baseline_results (jtyping.Float[np.ndarray, "num_results"]): Scores for the baseline system.
-            Must have the same length as `results`.
+        wins (float): The total number of times the relevant system beats its
+            competitor. Usually an integer, but can be a float.
+        ties (float): The total number of times the relevant system ties its
+            competitor. Usually an integer, but can be a float.
+        losses (float): The total number of times the relevant system loses against
+            its competitor. Usually an integer, but can be a float.
+
+    Keyword Arguments:
         confidence_level (float): Desired confidence level for all intervals, e.g. 0.95 for 95%.
             Defaults to 0.95.
         score_interval_method (str): Method used to compute score (proportion) confidence
@@ -97,16 +101,16 @@ def compare_paired_win_rates_frequentist(
         FrequentistComparisonResult: Dataclass containing point estimates, confidence intervals,
             and sign-test p-values for the comparison.
     """
-    results, baseline_results = validate_results(results, baseline_results)
+    # Wrap the results
+    outcomes = ComparisonOutcomes(
+        num_results=wins + ties + losses,
+        num_wins=wins,
+        num_losses=losses,
+        num_ties=ties,
+    )
 
     # Convert a confidence level to a standard Normal critical value
     critical_value = confidence_to_critical_value(confidence_level)
-
-    # Convert results to comparison outcomes
-    outcomes: ComparisonOutcomes = results_to_comparison_outcomes(
-        left_results=results,
-        right_results=baseline_results,
-    )
 
     # Compute the win, loss and tie probabilities
     prob_win = outcomes.num_wins / outcomes.num_results

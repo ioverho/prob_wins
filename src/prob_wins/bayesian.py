@@ -2,18 +2,20 @@
 from __future__ import annotations
 
 import dataclasses
+import typing
 
-import jaxtyping as jtyping
 import numpy as np
 
-from prob_wins.utils.confidence_intervals import ConfidenceInterval
 from prob_wins.utils.dirichlet import dirichlet_prior
 from prob_wins.utils.outcome_counter import (
     ComparisonOutcomes,
-    results_to_comparison_outcomes,
 )
 from prob_wins.utils.summary import summarize_posterior
-from prob_wins.utils.validation import validate_results
+
+if typing.TYPE_CHECKING:
+    import jaxtyping as jtyping
+
+    from prob_wins.utils.confidence_intervals import ConfidenceInterval
 
 
 @dataclasses.dataclass(frozen=True)
@@ -77,8 +79,10 @@ class BayesianComparisonResult:
 
 
 def compare_paired_win_rates_bayesian(
-    results: jtyping.Float[np.ndarray, "num_results"],  # noqa: F821
-    baseline_results: jtyping.Float[np.ndarray, "num_results"],  # noqa: F821
+    wins: float,
+    ties: float,
+    losses: float,
+    *,
     seed: int,
     confidence_level: float = 0.95,
     prior_strategy: str | float | jtyping.Float[np.typing.ArrayLike, " ..."] = "ones",
@@ -95,10 +99,14 @@ def compare_paired_win_rates_bayesian(
     via the probability of direction and a ROPE-based criterion.
 
     Args:
-        results (jtyping.Float[np.ndarray, "num_results"]): Scores for the system being
-            evaluated.
-        baseline_results (jtyping.Float[np.ndarray, "num_results"]): Scores for the
-            baseline system. Must have the same length as `results`.
+        wins (float): The total number of times the relevant system beats its
+            competitor. Usually an integer, but can be a float.
+        ties (float): The total number of times the relevant system ties its
+            competitor. Usually an integer, but can be a float.
+        losses (float): The total number of times the relevant system loses against
+            its competitor. Usually an integer, but can be a float.
+
+    Keyword Arguments:
         seed (int): Random seed passed to ``numpy.random.default_rng`` for
             reproducibility.
         confidence_level (float): Desired probability mass for all HDIs, e.g. 0.95 for
@@ -117,12 +125,11 @@ def compare_paired_win_rates_bayesian(
         BayesianComparisonResult: Dataclass containing posterior medians, HDIs, and
             ROPE-based significance probabilities for the comparison.
     """
-    results, baseline_results = validate_results(results, baseline_results)
-
-    # Convert results to comparison outcomes
-    outcomes: ComparisonOutcomes = results_to_comparison_outcomes(
-        left_results=results,
-        right_results=baseline_results,
+    outcomes = ComparisonOutcomes(
+        num_results=wins + ties + losses,
+        num_wins=wins,
+        num_losses=losses,
+        num_ties=ties,
     )
 
     # Fetch a prior for the Dirichlet distribution

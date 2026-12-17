@@ -1,5 +1,11 @@
 # See https://pre-commit.com for more information
 # See https://pre-commit.com/hooks.html for more hooks
+exclude:
+  glob:
+    - "analysis/**"
+    - "tests/**"
+    - "dev/**"
+
 repos:
   # Lint ======================================================================
   - repo: https://github.com/astral-sh/ruff-pre-commit

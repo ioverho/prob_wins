@@ -2,16 +2,18 @@ import numpy as np
 import pytest
 
 from prob_wins.bayesian import BayesianComparisonResult, compare_paired_win_rates_bayesian
+from prob_wins.utils.outcome_counter import ComparisonOutcomes
 
 
 # ---------------------------------------------------------------------------
 # Helpers / fixtures
 # ---------------------------------------------------------------------------
 
-def run(left, right, seed=0, **kwargs):
+def run(wins, ties, losses, seed=0, **kwargs):
     return compare_paired_win_rates_bayesian(
-        results=np.array(left, dtype=float),
-        baseline_results=np.array(right, dtype=float),
+        wins,
+        ties,
+        losses,
         seed=seed,
         **kwargs,
     )
@@ -34,36 +36,32 @@ def _generate_mixed_cases():
 
     cases = []
     for label, n, pw, pl, pt in scenarios:
-        outcomes = rng.choice(["win", "loss", "tie"], size=n, p=[pw, pl, pt])
-        left  = np.where(outcomes == "win",  2.0,
-                np.where(outcomes == "loss", 0.0, 1.0))
-        right = np.ones(n)
-        if not (np.any(left > right) and np.any(left < right) and np.any(left == right)):
-            left[0], left[1], left[2] = 2.0, 0.0, 1.0
-        cases.append(pytest.param((left.tolist(), right.tolist()), id=label))
+        wins, losses, ties = rng.multinomial(n - 3, [pw, pl, pt])
+        wins, losses, ties = int(wins) + 1, int(losses) + 1, int(ties) + 1
+        cases.append(pytest.param((wins, ties, losses), id=label))
 
     return cases
 
 
 @pytest.fixture
 def all_wins():
-    return run([2] * 20, [1] * 20)
+    return run(wins=20, ties=0, losses=0)
 
 
 @pytest.fixture
 def all_losses():
-    return run([1] * 20, [2] * 20)
+    return run(wins=0, ties=0, losses=20)
 
 
 @pytest.fixture
 def all_ties():
-    return run([1] * 20, [1] * 20)
+    return run(wins=0, ties=20, losses=0)
 
 
 @pytest.fixture(params=_generate_mixed_cases())
 def mixed(request):
-    left, right = request.param
-    return run(left, right)
+    wins, ties, losses = request.param
+    return run(wins, ties, losses)
 
 
 # ---------------------------------------------------------------------------
@@ -80,24 +78,88 @@ class TestReturnType:
 
 
 # ---------------------------------------------------------------------------
+# Function signature: counts are positional, options are keyword-only
+# ---------------------------------------------------------------------------
+
+class TestSignature:
+    def test_positional_counts(self):
+        r = compare_paired_win_rates_bayesian(3, 1, 2, seed=0)
+        assert r.outcomes.num_wins == 3
+        assert r.outcomes.num_ties == 1
+        assert r.outcomes.num_losses == 2
+
+    def test_keyword_counts(self):
+        r = compare_paired_win_rates_bayesian(wins=3, ties=1, losses=2, seed=0)
+        assert r.outcomes.num_wins == 3
+        assert r.outcomes.num_ties == 1
+        assert r.outcomes.num_losses == 2
+
+    def test_seed_is_keyword_only(self):
+        with pytest.raises(TypeError):
+            compare_paired_win_rates_bayesian(3, 1, 2, 0)  # type: ignore
+
+    def test_seed_is_required(self):
+        with pytest.raises(TypeError):
+            compare_paired_win_rates_bayesian(3, 1, 2)  # type: ignore
+
+
+# ---------------------------------------------------------------------------
+# Outcomes are stored as given
+# ---------------------------------------------------------------------------
+
+class TestOutcomes:
+    def test_outcomes_type(self, mixed):
+        assert isinstance(mixed.outcomes, ComparisonOutcomes)
+
+    @pytest.mark.parametrize("wins, ties, losses", [
+        (3, 1, 2),
+        (0, 5, 0),
+        (10, 0, 7),
+        (2.5, 1.0, 0.5),
+    ])
+    def test_outcomes_match_inputs(self, wins, ties, losses):
+        r = run(wins, ties, losses)
+        assert r.outcomes.num_wins == wins
+        assert r.outcomes.num_ties == ties
+        assert r.outcomes.num_losses == losses
+        assert r.outcomes.num_results == pytest.approx(wins + ties + losses)
+
+
+# ---------------------------------------------------------------------------
+# Input types: ints, floats and numpy scalars give the same result
+# ---------------------------------------------------------------------------
+
+class TestInputTypes:
+    @pytest.mark.parametrize("cast", [int, float, np.int64, np.float64])
+    def test_types_give_identical_estimates(self, cast):
+        ref = run(5, 2, 3, seed=3)
+        r = run(cast(5), cast(2), cast(3), seed=3)
+        assert r.prob_win_median == pytest.approx(ref.prob_win_median)
+        assert r.nb_median == pytest.approx(ref.nb_median)
+        assert r.test_statistic_median == pytest.approx(ref.test_statistic_median)
+        assert r.p_direction == pytest.approx(ref.p_direction)
+
+    def test_fractional_counts(self):
+        r = run(2.5, 1.0, 1.5)
+        assert isinstance(r, BayesianComparisonResult)
+        assert r.prob_win_hdi.lower <= r.prob_win_median <= r.prob_win_hdi.upper
+
+
+# ---------------------------------------------------------------------------
 # Reproducibility
 # ---------------------------------------------------------------------------
 
 class TestReproducibility:
     def test_same_seed_same_result(self):
-        left  = [2, 1, 3, 1, 2]
-        right = [1, 2, 1, 1, 3]
-        r1 = run(left, right, seed=7)
-        r2 = run(left, right, seed=7)
+        r1 = run(2, 1, 2, seed=7)
+        r2 = run(2, 1, 2, seed=7)
         assert r1.prob_win_median == r2.prob_win_median
         assert r1.nb_median == r2.nb_median
         assert r1.p_direction == r2.p_direction
 
     def test_different_seeds_differ(self):
-        left  = [2, 1, 3, 1, 2]
-        right = [1, 2, 1, 1, 3]
-        r1 = run(left, right, seed=1)
-        r2 = run(left, right, seed=2)
+        r1 = run(2, 1, 2, seed=1)
+        r2 = run(2, 1, 2, seed=2)
         # With few samples the medians might coincidentally match, but
         # the direction probability (a mean) should differ.
         assert r1.p_direction != r2.p_direction
@@ -121,6 +183,25 @@ class TestProbabilityMassConservation:
 
     def test_all_ties_tie_median_near_one(self, all_ties):
         assert all_ties.prob_tie_median > 0.8
+
+
+# ---------------------------------------------------------------------------
+# Posterior medians track the observed proportions
+# ---------------------------------------------------------------------------
+
+class TestPosteriorTracksData:
+    def test_large_counts_median_near_mle(self):
+        # With lots of data the prior is negligible
+        r = run(6000, 2000, 2000, num_samples=5000)
+        assert r.prob_win_median == pytest.approx(0.6, abs=0.01)
+        assert r.prob_tie_median == pytest.approx(0.2, abs=0.01)
+        assert r.prob_loss_median == pytest.approx(0.2, abs=0.01)
+        assert r.nb_median == pytest.approx(0.4, abs=0.02)
+
+    def test_more_counts_gives_narrower_nb_hdi(self):
+        small = run(6, 2, 3)
+        large = run(60, 20, 30)
+        assert (large.nb_hdi.upper - large.nb_hdi.lower) < (small.nb_hdi.upper - small.nb_hdi.lower)
 
 
 # ---------------------------------------------------------------------------
@@ -193,38 +274,41 @@ class TestValueRanges:
 
 
 # ---------------------------------------------------------------------------
-# Symmetry: swapping results/baseline flips win/loss quantities
+# Symmetry: swapping wins and losses flips win/loss quantities
 # ---------------------------------------------------------------------------
 
 class TestSymmetry:
-    @pytest.mark.parametrize("left, right", [
-        ([3, 4, 5, 1, 2], [1, 2, 3, 2, 2]),
-        ([0.1, 0.9, 0.5], [0.5, 0.5, 0.5]),
-        (list(range(1, 11)), list(range(10, 0, -1))),
+    @pytest.mark.parametrize("wins, ties, losses", [
+        (3, 1, 1),
+        (5, 0, 2),
+        (12, 4, 1),
+        (5, 0, 5),
     ])
-    def test_swap_flips_prob_win_and_loss_medians(self, left, right):
-        fwd = run(left, right, seed=0)
-        rev = run(right, left, seed=0)
+    def test_swap_flips_prob_win_and_loss_medians(self, wins, ties, losses):
+        fwd = run(wins, ties, losses, seed=0)
+        rev = run(losses, ties, wins, seed=0)
         assert fwd.prob_win_median == pytest.approx(rev.prob_loss_median, abs=0.05)
         assert fwd.prob_loss_median == pytest.approx(rev.prob_win_median, abs=0.05)
         assert fwd.prob_tie_median == pytest.approx(rev.prob_tie_median, abs=0.05)
 
-    @pytest.mark.parametrize("left, right", [
-        ([3, 4, 5, 1, 2], [1, 2, 3, 2, 2]),
-        ([0.1, 0.9, 0.5], [0.5, 0.5, 0.5]),
+    @pytest.mark.parametrize("wins, ties, losses", [
+        (3, 1, 1),
+        (5, 0, 2),
+        (12, 4, 1),
     ])
-    def test_swap_negates_nb_median(self, left, right):
-        fwd = run(left, right, seed=0)
-        rev = run(right, left, seed=0)
+    def test_swap_negates_nb_median(self, wins, ties, losses):
+        fwd = run(wins, ties, losses, seed=0)
+        rev = run(losses, ties, wins, seed=0)
         assert fwd.nb_median == pytest.approx(-rev.nb_median, abs=0.05)
 
-    @pytest.mark.parametrize("left, right", [
-        ([3, 4, 5, 1, 2], [1, 2, 3, 2, 2]),
-        ([0.1, 0.9, 0.5], [0.5, 0.5, 0.5]),
+    @pytest.mark.parametrize("wins, ties, losses", [
+        (3, 1, 1),
+        (5, 0, 2),
+        (12, 4, 1),
     ])
-    def test_swap_complements_p_direction(self, left, right):
-        fwd = run(left, right, seed=0)
-        rev = run(right, left, seed=0)
+    def test_swap_complements_p_direction(self, wins, ties, losses):
+        fwd = run(wins, ties, losses, seed=0)
+        rev = run(losses, ties, wins, seed=0)
         assert fwd.p_direction == pytest.approx(1 - rev.p_direction, abs=0.05)
 
 
@@ -248,12 +332,9 @@ class TestDirectionProbability:
 # ---------------------------------------------------------------------------
 
 class TestConfidenceLevel:
-    @pytest.mark.parametrize("left, right", [
-        ([3, 4, 5, 1, 2, 6, 7], [1, 2, 3, 2, 2, 4, 5]),
-    ])
-    def test_higher_confidence_gives_wider_nb_hdi(self, left, right):
-        r90 = run(left, right, seed=0, confidence_level=0.90)
-        r99 = run(left, right, seed=0, confidence_level=0.99)
+    def test_higher_confidence_gives_wider_nb_hdi(self):
+        r90 = run(5, 1, 1, seed=0, confidence_level=0.90)
+        r99 = run(5, 1, 1, seed=0, confidence_level=0.99)
         width_90 = r90.nb_hdi.upper - r90.nb_hdi.lower
         width_99 = r99.nb_hdi.upper - r99.nb_hdi.lower
         assert width_99 > width_90
@@ -270,20 +351,20 @@ class TestPriorStrategies:
         [0.5, 1.0, 1.5],
     ])
     def test_named_and_numeric_strategies_run(self, strategy):
-        r = run([2, 3, 1, 2, 3], [1, 2, 2, 3, 1], prior_strategy=strategy)
+        r = run(2, 1, 2, prior_strategy=strategy)
         assert isinstance(r, BayesianComparisonResult)
 
     def test_unknown_strategy_raises(self):
         with pytest.raises(ValueError):
-            run([2, 3, 1], [1, 2, 2], prior_strategy="flat")
+            run(1, 0, 2, prior_strategy="flat")
 
     def test_negative_scalar_prior_raises(self):
         with pytest.raises(ValueError):
-            run([2, 3, 1], [1, 2, 2], prior_strategy=-1.0)
+            run(1, 0, 2, prior_strategy=-1.0)
 
     def test_wrong_length_array_prior_raises(self):
         with pytest.raises(ValueError):
-            run([2, 3, 1], [1, 2, 2], prior_strategy=[1.0, 1.0])
+            run(1, 0, 2, prior_strategy=[1.0, 1.0])
 
 
 # ---------------------------------------------------------------------------
@@ -293,12 +374,10 @@ class TestPriorStrategies:
 class TestNumSamples:
     @pytest.mark.parametrize("num_samples", [100, 1000, 5000])
     def test_various_num_samples_run(self, num_samples):
-        r = run([2, 3, 1, 2], [1, 2, 2, 3], seed=0, num_samples=num_samples)
+        r = run(2, 0, 2, seed=0, num_samples=num_samples)
         assert isinstance(r, BayesianComparisonResult)
 
     def test_more_samples_reduces_variance_of_median(self):
-        left  = [2, 1, 2, 1, 2] * 4
-        right = [1, 2, 1, 2, 1] * 4
-        medians_low  = [run(left, right, seed=s, num_samples=200).nb_median  for s in range(20)]
-        medians_high = [run(left, right, seed=s, num_samples=5000).nb_median for s in range(20)]
+        medians_low  = [run(12, 0, 8, seed=s, num_samples=200).nb_median  for s in range(20)]
+        medians_high = [run(12, 0, 8, seed=s, num_samples=5000).nb_median for s in range(20)]
         assert np.std(medians_high) < np.std(medians_low)

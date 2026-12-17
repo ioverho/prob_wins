@@ -20,7 +20,7 @@
  <img alt="GitHub License" src="https://img.shields.io/github/license/ioverho/prob_wins">
 </a>
 
-<a href="https://pypi.org/project/prob-conf-mat/" >
+<a href="https://pypi.org/project/prob-wins/" >
   <img alt="PyPI - Version" src="https://img.shields.io/pypi/v/prob_wins">
 </a>
 
@@ -28,11 +28,11 @@
 
 </div>
 
-**`prob_wins`** is a Python package for performing pairwise comparisons of machine learning models with win rates. It computes the proportion of wins, losses and ties, generates several win rate effect size statistics, and can perform statistical inference tests.
+**`prob_wins`** is a Python package for performing pairwise comparisons of machine learning models using win rates. You provide the win, tie and loss counts, and it computes several win rate effect size statistics along with statistical inference tests.
 
 ## Installation
 
-Installation can be done using from [pypi](https://pypi.org/project/prob-conf-mat/) can be done using `pip`:
+Installation from [pypi](https://pypi.org/project/prob-wins/) can be done using `pip`:
 
 ```bash
 pip install prob_wins
@@ -76,9 +76,9 @@ The development dependencies should automatically install into the `.venv` folde
 
 ## Documentation
 
-Let's say you have some evaluation results from your model, `eval_results_model`, and from a baseline model, `eval_results_baseline`, and you want to assess how much better your model is than baseline. `prob_wins` provides two frameworks for doing this assessment.
+Let's say you have directly compared your model against a baseline, and as a result have counts for how often your model wins, ties or loses. Deciding which comparison lands in which category is up to you. Now you want to assess exactly how much better your model is than baseline. `prob_wins` provides two frameworks for doing this assessment.
 
-A more detailed explanation and derivation of the various win rate statistics and testing is provided in an [accompanying blog post](https://www.ivoverhoeven.nl/blog/).
+A more detailed explanation and derivation of the various win rate statistics and testing is provided in an [accompanying blog post](https://www.ivoverhoeven.nl/blog/win-rates/).
 
 Check out the [`./analysis/`](./analysis/) folder for some examples.
 
@@ -90,8 +90,9 @@ Running the `prob_wins.compare_paired_win_rates_frequentist` method will return 
 import prob_wins
 
 pairwise_comparison_results = prob_wins.compare_paired_win_rates_frequentist(
-    results=eval_results_model,
-    baseline_results=eval_results_baseline,
+    wins=42,
+    ties=10,
+    losses=28,
     confidence_level=0.95,
 )
 ```
@@ -124,8 +125,9 @@ Running the `prob_wins.compare_paired_win_rates_bayesian` method will return a `
 import prob_wins
 
 pairwise_comparison_results = prob_wins.compare_paired_win_rates_bayesian(
-    results=eval_results_model,
-    baseline_results=eval_results_baseline,
+    wins=42,
+    ties=10,
+    losses=28,
     seed=0,
     confidence_level=0.95,
     prior_strategy=[1, 1, 1],
@@ -152,3 +154,20 @@ The ROPE is the region of practical equivalence, wherein the difference between 
     url = {https://github.com/ioverho/prob_wins}
 }
 ```
+
+## Changelog
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+### [v0.2.0](https://github.com/ioverho/prob_wins/releases/tag/v0.2.0) - 2026-12-17
+
+I've decided to make the assignment of comparisons to wins/ties/losses the responsibility of the user. This allows for more subjective handling of edge cases, or including things like a margin.
+
+#### Changed
+
+- Both `compare_paired_win_rates_frequentist` and `compare_paired_win_rates_bayesian` now operate using direct win, tie and loss counts
+
+#### Removed
+
+- Input is no longer validated
